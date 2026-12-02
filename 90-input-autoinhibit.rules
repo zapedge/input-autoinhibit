@@ -1,0 +1,2 @@
+# Re-evaluate built-in input inhibition whenever an input device comes or goes.
+ACTION=="add|remove", SUBSYSTEM=="input", KERNEL=="input*", RUN+="/usr/bin/systemctl --no-block restart input-autoinhibit.service"

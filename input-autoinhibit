@@ -1,0 +1,68 @@
+#!/bin/bash
+# Inhibit (kernel-level, system-wide) the laptop's built-in keyboard while an
+# external keyboard is connected, and the built-in touchpad/TrackPoint while an
+# external mouse is connected. Uses /sys/class/input/inputN/inhibited, so it
+# applies to every consumer: Wayland/X, the login screen and the text console.
+#
+# Override: touch /etc/input-autoinhibit.disabled to keep everything enabled.
+
+sleep 1 # let udev finish classifying freshly added devices
+
+prop() { udevadm info -q property "$1" 2>/dev/null | sed -n "s/^$2=//p"; }
+
+declare -A mouse_parent    # physical device (phys minus /inputN) -> has a mouse interface
+ext_kbd_candidates=()
+ext_mouse=0
+builtin_kbd=()
+builtin_ptr=()
+
+for dev in /sys/class/input/input*; do
+  [[ -f $dev/inhibited ]] || continue
+  bus=$(prop "$dev" ID_BUS)
+  kbd=$(prop "$dev" ID_INPUT_KEYBOARD)
+  mouse=$(prop "$dev" ID_INPUT_MOUSE)
+  touchpad=$(prop "$dev" ID_INPUT_TOUCHPAD)
+  stick=$(prop "$dev" ID_INPUT_POINTINGSTICK)
+  phys=$(<"$dev/phys")
+  parent=${phys%/input*}
+
+  case $bus in
+    usb | bluetooth)
+      if [[ $mouse == 1 || $touchpad == 1 ]]; then
+        ext_mouse=1
+        mouse_parent[$parent]=1
+      fi
+      [[ $kbd == 1 ]] && ext_kbd_candidates+=("$parent")
+      ;;
+    i8042 | i2c)
+      [[ $kbd == 1 ]] && builtin_kbd+=("$dev")
+      [[ $mouse == 1 || $touchpad == 1 || $stick == 1 ]] && builtin_ptr+=("$dev")
+      ;;
+  esac
+done
+
+# A "keyboard" interface on a device that is also a mouse (e.g. gaming-mouse
+# macro buttons) is not an external keyboard.
+ext_kbd=0
+for p in "${ext_kbd_candidates[@]}"; do
+  [[ -z ${mouse_parent[$p]} ]] && ext_kbd=1
+done
+
+if [[ -e /etc/input-autoinhibit.disabled ]]; then
+  ext_kbd=0
+  ext_mouse=0
+fi
+
+set_inhibit() {
+  local want=$1; shift
+  for dev in "$@"; do
+    if [[ $(<"$dev/inhibited") != "$want" ]]; then
+      echo "$want" >"$dev/inhibited"
+      echo "$(<"$dev/name"): inhibited=$want"
+    fi
+  done
+}
+
+echo "external keyboard=$ext_kbd mouse=$ext_mouse"
+set_inhibit "$ext_kbd" "${builtin_kbd[@]}"
+set_inhibit "$ext_mouse" "${builtin_ptr[@]}"
